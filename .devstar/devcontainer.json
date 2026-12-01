@@ -1,9 +1,19 @@
 {
-  "name": "My Agent",
-  "image": "node:24-alpine",
+  "name": "evaluate-agent",
   "overrideCommand": true,
   "remoteUser": "root",
   "containerUser": "root",
-  "workspaceFolder": "/workspaces/my-agent",
-  "forwardPorts": []
+  "mounts": [
+    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind",
+    "source=program-verification-data,target=/opt/verification-data,type=volume",
+    "source=program-verification-state,target=/opt/verification-state,type=volume"
+  ],
+  "containerEnv": {
+    "VE_DATA_DIR": "/opt/verification-data",
+    "VE_STATE_DIR": "/opt/verification-state"
+  },
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  }
 }

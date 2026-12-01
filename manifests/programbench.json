@@ -1,0 +1,6 @@
+{
+  "programbench_version": "1.2.5",
+  "test_repository": "programbench/ProgramBench-Tests",
+  "test_revision": "5954a1957b5e0d770ec2c5523506abd212806315",
+  "task_image_tag": "task_cleanroom_v6"
+}

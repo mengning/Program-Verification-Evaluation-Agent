@@ -4,3 +4,12 @@ node_modules/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+.build/
+.data/
+.state/
+/data/
+/runs/
+submission.tar.gz
+.env
+.env.*
