@@ -2,14 +2,76 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from verification import resources
+from verification import docker_io, resources
 
 
 class ResourceTests(unittest.TestCase):
+    def test_bundled_digest_applies_without_a_provisioned_data_directory(self):
+        task = 'sheepla__pingu.926d475'
+        name = 'programbench/sheepla_1776_pingu.926d475'
+        with TemporaryDirectory() as folder, patch.object(docker_io, 'lookup', return_value=[{'image': name}]):
+            pin = docker_io.official_ref(task, folder)
+            self.assertRegex(pin, r'@sha256:[0-9a-f]{64}$')
+            self.assertEqual(pin, docker_io.official_ref(task, folder, candidate_image=pin))
+            with self.assertRaisesRegex(ValueError, '镜像配置不一致'):
+                docker_io.official_ref(task, folder, candidate_image=name + '@sha256:' + '0' * 64)
+
+    def test_official_fixture_requires_internal_network_and_attached_dns(self):
+        fixture = {'network': 've-fixtures-example', 'dns': '172.20.0.2'}
+        details = {'Internal': True, 'Driver': 'bridge', 'Labels': {'verification.fixture': 'example'},
+                   'Containers': {'fixture': {'IPv4Address': '172.20.0.2/16'}}}
+        with TemporaryDirectory() as folder:
+            config = Path(folder) / 'official-network-fixtures.json'
+            config.write_text(json.dumps({'example': fixture}))
+            with patch.object(docker_io, 'docker', return_value=json.dumps([details]).encode()):
+                self.assertEqual(fixture, docker_io.isolated_fixture(folder, 'example'))
+                self.assertIsNone(docker_io.isolated_fixture(folder, 'other'))
+            fixture['ca_volume'] = 've-fixtures-example-ca'
+            config.write_text(json.dumps({'example': fixture}))
+            ca = {'Driver': 'local', 'Labels': {'verification.fixture': 'example'}}
+            responses = [json.dumps([details]).encode(), json.dumps([ca]).encode()]
+            with patch.object(docker_io, 'docker', side_effect=responses):
+                self.assertEqual(fixture, docker_io.isolated_fixture(folder, 'example'))
+            ca['Labels']['verification.fixture'] = 'other'
+            responses[1] = json.dumps([ca]).encode()
+            with patch.object(docker_io, 'docker', side_effect=responses):
+                with self.assertRaisesRegex(ValueError, 'same internal network'):
+                    docker_io.isolated_fixture(folder, 'example')
+            fixture.pop('ca_volume')
+            fixture['resolver_volume'] = 've-fixtures-example-resolver'
+            fixture['pytest_workers'] = 1
+            config.write_text(json.dumps({'example': fixture}))
+            resolver = {**ca, 'Labels': {'verification.fixture': 'example'}, 'Mountpoint': '/fixture-volume'}
+            responses[1] = json.dumps([resolver]).encode()
+            with patch.object(docker_io, 'docker', side_effect=responses):
+                self.assertEqual({**fixture, 'resolver_file': '/fixture-volume/resolv.conf'},
+                                 docker_io.isolated_fixture(folder, 'example'))
+            details['Internal'] = False
+            with patch.object(docker_io, 'docker', return_value=json.dumps([details]).encode()):
+                with self.assertRaisesRegex(ValueError, 'internal Docker network'):
+                    docker_io.isolated_fixture(folder, 'example')
+
+    def test_wheel_cleanup_timeout_preserves_completed_evaluation(self):
+        wheel = b'checked wheel'
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            wheels = root / 'wheels'
+            wheels.mkdir()
+            (wheels / 'sample.whl').write_bytes(wheel)
+            (root / 'requirements-eval.lock.txt').write_text(f'sample==1 --hash=sha256:{hashlib.sha256(wheel).hexdigest()}\n')
+            with (patch.object(docker_io, 'ROOT', root),
+                  patch.object(docker_io, 'docker', return_value=b'mounted-helper'),
+                  patch.object(docker_io.subprocess, 'run', side_effect=[subprocess.TimeoutExpired('docker rm', 30), None]) as clean):
+                with self.assertWarnsRegex(RuntimeWarning, 'cleanup could not finish'):
+                    with docker_io.wheel_volume(root) as volume:
+                        self.assertTrue(volume.startswith('ve-wheels-'))
+                self.assertEqual(clean.call_args.args[0], ['docker', 'volume', 'rm', volume])
+
     def test_official_request_prepares_resources_and_reuses_local_image(self):
         with TemporaryDirectory() as folder, \
                 patch.object(resources, 'lookup'), \

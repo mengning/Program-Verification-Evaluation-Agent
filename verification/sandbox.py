@@ -7,15 +7,15 @@ import os
 from pathlib import Path
 import subprocess
 import uuid
-import warnings
 
-from .docker_io import docker
+from .docker_io import cleanup, docker
 from .resources import ensure_image
 
 PROBE_SCRIPT = Path(__file__).with_name('probe_worker.py').read_text()
-SANDBOX = ('--pull', 'never', '--network', 'none', '--init', '--cpus', '2', '--memory', '2g',
-           '--memory-swap', '2g', '--pids-limit', '128', '--cap-drop', 'ALL',
-           '--security-opt', 'no-new-privileges')
+BUILD_SANDBOX = ('--pull', 'never', '--init', '--cpus', '2', '--memory', '2g',
+                 '--memory-swap', '2g', '--pids-limit', '128', '--cap-drop', 'ALL',
+                 '--security-opt', 'no-new-privileges')
+SANDBOX = (*BUILD_SANDBOX, '--network', 'none')
 # No host mounts and no inherited environment variables are passed to job containers.
 
 
@@ -29,13 +29,6 @@ def image_args(image):
     if isinstance(image, VolumeBuild):
         return ('--mount', f'type=volume,src={image.volume},dst=/ve-source,readonly', image.image)
     return (image,)
-
-
-def cleanup(*args):
-    try:
-        subprocess.run(['docker', *args], capture_output=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        warnings.warn(f'Docker cleanup could not finish for {args[-1]}: {error}', RuntimeWarning, stacklevel=2)
 
 
 def probe_many(image, executable, cases, *, coverage=False, branches=False, find_effects=False):

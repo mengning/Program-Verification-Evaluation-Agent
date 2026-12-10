@@ -19,7 +19,7 @@ GENERATE = re.compile(r'(?:生成|编写|创建)[^。！？\n]{0,40}(?:测试|�
 REPLAY = re.compile(r'复测|重跑(?:生成的)?(?:测试|用例)|^(?:please\s+)?(?:replay|rerun)\b', re.I)
 EVALUATE = re.compile(
     r'^(?:请(?:先|你)?\s*)?(?:帮我\s*|麻烦\s*|开始\s*)?(?:运行\s*|执行\s*|进行\s*|做\s*|跑一下\s*)?'
-    r'(?:ProgramBench\s*)?(?:官方\s*)?(?:评测|测试)(?=$|[\s。！!，,：:]|一下|当前|这|候选|代码|源码|本仓库)'
+    r'(?:ProgramBench\s*)?(?:官方\s*)?(?:评测|复评|测试)(?=$|[\s。！!，,：:]|一下|当前|这|候选|代码|源码|本仓库|修复后)'
     r'|^(?:请|帮我|麻烦|开始|直接)[^。\n]{0,40}?(?:评测一下|评测(?:当前|这|候选|代码)|跑(?:一下)?评测)'
     r'|^(?:please\s+)?(?:evaluate|grade|run\s+(?:the\s+)?(?:official|benchmark)\s+tests?)\b',
     re.I,
@@ -66,9 +66,27 @@ def task_instruction(body):
     native = body.get('runtime_task') or {}
     if native.get('version') == RUNTIME_PROTOCOL and native.get('phase') == 'native':
         return (native.get('goal') or '').strip()
-    if body.get('source_event') == 'issue_comment':
+    if body.get('source_event') in ('issue_comment', 'pull_request_comment'):
         return (body.get('instruction') or '').strip()
     return ''
+
+
+def comment_source(body):
+    task_source = (body.get('task') or {}).get('source') or {}
+    source = body.get('source_event') or task_source.get('source_event') or body.get('source')
+    return source.get('kind') if isinstance(source, dict) else source
+
+
+def pull_request_number(body):
+    if comment_source(body) != 'pull_request_comment':
+        return None
+    task_source = (body.get('task') or {}).get('source') or {}
+    pull = body.get('pull_request') or task_source.get('pull_request') or {}
+    issue = (body.get('issue') or {}).get('number')
+    number = pull.get('number') or issue
+    if type(number) is not int or number <= 0 or (issue is not None and number != issue):
+        raise ValueError('DevStar 未提供有效的 PR 评论绑定。')
+    return number
 
 
 def issue_command(body, *bot_names):
@@ -77,16 +95,15 @@ def issue_command(body, *bot_names):
     delivered = (body.get('command') or '').strip()
     if body.get('action') not in (None, 'created') or any(
             user.get('is_bot') for user in (body.get('sender') or {}, comment.get('user') or {})):
-        raise ValueError('请由仓库成员发出新的 Issue 评论。')
+        raise ValueError('请由仓库成员发出新的 Issue 或 PR 评论。')
     names = ('evaluate-agent', *filter(None, bot_names))
     mention = re.compile(r'(?<![\w@.-])@(?:' + '|'.join(map(re.escape, names)) + r')(?![\w.-])', re.I)
-    task_source = (body.get('task') or {}).get('source') or {}
-    source = body.get('source_event') or task_source.get('source_event') or body.get('source')
-    source = source.get('kind') if isinstance(source, dict) else source
+    comment_sources = ('issue_comment', 'pull_request_comment')
+    source = comment_source(body)
     instruction = task_instruction(body)
     if instruction:
-        if source != 'issue_comment':
-            raise ValueError('请在目标仓库的 Issue 发出请求。')
+        if source not in comment_sources:
+            raise ValueError('请在目标仓库的 Issue 或 PR 发出请求。')
         first = mention.sub('', instruction.split('\n', 1)[0]).strip(' ,，')
     else:
         # A legacy platform may put an explicit command in a separate field.
@@ -95,8 +112,8 @@ def issue_command(body, *bot_names):
             candidate = line[prefix.end():].strip() if prefix else line
             if SLASH.match(candidate):
                 return command(candidate)
-        if source != 'issue_comment' or not mention.search(comment_text):
-            raise ValueError('请在 Issue 中 @evaluate-agent 发出评测、生成或复测请求。')
+        if source not in comment_sources or not mention.search(comment_text):
+            raise ValueError('请在 Issue 或 PR 中 @evaluate-agent 发出评测、生成或复测请求。')
         first = mention.sub('', comment_text.split('\n', 1)[0]).strip(' ,，')
     if SLASH.match(first):
         return command(first)
@@ -136,7 +153,12 @@ def delivery_at(repository, ref):
     if (data.get('schema_version') != 1 or not isinstance(task_ref, str) or not SHA.fullmatch(task_ref)
             or not isinstance(task, str) or not has_task(task)):
         raise ValueError('候选交付清单中的任务或任务提交无效。')
-    return {'task_ref': task_ref, 'task_id': task, 'source_dir': safe_path(data['source_dir']).as_posix()}
+    delivery = {'task_ref': task_ref, 'task_id': task, 'source_dir': safe_path(data['source_dir']).as_posix()}
+    if (image := data.get('task_image')) is not None:
+        if not isinstance(image, str) or not re.fullmatch(r'programbench/[a-z0-9_.-]+@sha256:[0-9a-f]{64}', image):
+            raise ValueError('候选交付清单中的任务镜像摘要无效。')
+        delivery['task_image'] = image
+    return delivery
 
 
 def latest_delivery(repository, issue, current_comment):
@@ -150,7 +172,8 @@ def latest_delivery(repository, issue, current_comment):
         page += 1
     checked = {}
     for row in sorted(comments, key=lambda item: int(item['id']), reverse=True):
-        refs = set(linked_revisions(repository, row.get('body') or ''))
+        text = row.get('body') or ''
+        refs = set(linked_revisions(repository, text))
         eligible = set()
         for ref, linked_path in refs:
             if not linked_path:
@@ -159,6 +182,19 @@ def latest_delivery(repository, issue, current_comment):
                 checked[ref] = delivery_at(repository, ref)
             data = checked[ref]
             if data and linked_path.rstrip('/') in (data['source_dir'], 'candidate.json'):
+                if 'task_image' in data:
+                    user = row.get('user') or {}
+                    if not (user.get('is_bot') is True or (user.get('restricted') is True and user.get('active') is False)):
+                        continue
+                    prs = set(re.findall(r'\[源码 PR #([1-9][0-9]*)\]\(', text))
+                    if len(prs) != 1 or not re.search(r'^<!-- dsh-result:[0-9]+ -->$', text, re.M):
+                        continue
+                    pr = repository.api('/pulls/' + prs.pop())
+                    head = pr.get('head') or {}
+                    if (pr.get('state') != 'open' or head.get('sha') != ref
+                            or (head.get('repo') or {}).get('full_name') != repository.name
+                            or not re.fullmatch(rf'solver/dsh-issue-{issue}-event-[1-9][0-9]*', head.get('ref', ''))):
+                        raise ValueError('DSH 工单交付的固定提交与当前 PR 不一致，请让 DSH 更新交付或显式指定提交。')
                 eligible.add(ref)
         if len(eligible) > 1:
             raise ValueError('最近的交付包含多个候选，请用 --commit 明确选择。')
@@ -168,6 +204,8 @@ def latest_delivery(repository, issue, current_comment):
 
 
 def resolve_source(repository, issue, body, *, requested_commit=None, requested_task=None, find_delivery=False):
+    if number := pull_request_number(body):
+        return resolve_pull_source(repository, number, body, requested_commit, requested_task, find_delivery)
     comment = body.get('comment') or {}
     ref = (requested_commit or requested_revision(repository, task_instruction(body))
            or requested_revision(repository, comment.get('body') or ''))
@@ -202,7 +240,46 @@ def resolve_source(repository, issue, body, *, requested_commit=None, requested_
             raise ValueError('候选源码目录与任务清单不一致。')
         configured = expected
     directory = source_directory(configured, lambda: repository.is_directory('solution', ref))
-    return {'task': task, 'task_commit': task_ref if task else None, 'commit': ref, 'source_dir': directory}
+    resolved = {'task': task, 'task_commit': task_ref if task else None, 'commit': ref, 'source_dir': directory}
+    if delivery and 'task_image' in delivery:
+        resolved['task_image'] = delivery['task_image']
+    return resolved
+
+
+def resolve_pull_source(repository, number, body, requested_commit, requested_task, find_delivery):
+    pull = repository.api(f'/pulls/{number}')
+    head = pull.get('head') or {}
+    base = pull.get('base') or {}
+    ref = head.get('sha', '')
+    task_ref = base.get('sha', '')
+    if (pull.get('state') != 'open' or (head.get('repo') or {}).get('full_name') != repository.name
+            or not SHA.fullmatch(ref) or not SHA.fullmatch(task_ref)):
+        raise ValueError('评测需要同仓、开放且具有有效头提交的 PR。')
+    native = body.get('runtime_task') or {}
+    event_ref = (native.get('repository') or {}).get('base_revision')
+    if any(pinned and pinned != ref for pinned in (requested_commit, event_ref)):
+        raise ValueError('PR 头提交与请求不一致，请在 PR 对当前提交重新发起评测。')
+
+    settings = repository.file(TASK_MANIFEST, task_ref, optional=True, limit=65536)
+    if settings is None:
+        settings = repository.file(TASK_MANIFEST, ref, optional=True, limit=65536)
+        if settings is not None:
+            task_ref = ref
+    manifest = task_manifest(settings) if settings is not None else {}
+    configured_task = manifest.get('task_id')
+    if configured_task and requested_task and configured_task != requested_task:
+        raise ValueError('指定任务与仓库任务清单不一致。')
+    task = configured_task or requested_task
+    # Keep support for existing source-only deliveries whose task is in the candidate metadata.
+    delivery = delivery_at(repository, ref) if find_delivery and not task else None
+    directory = manifest.get('solution_dir')
+    if delivery:
+        task, task_ref, directory = delivery['task_id'], delivery['task_ref'], delivery['source_dir']
+    result = {'task': task, 'task_commit': task_ref if task else None, 'commit': ref, 'pull_request': number,
+              'source_dir': source_directory(directory, lambda: repository.is_directory('solution', ref))}
+    if delivery and 'task_image' in delivery:
+        result['task_image'] = delivery['task_image']
+    return result
 
 
 def latest_suite(issue_dir, event_id, requested=None):
@@ -230,11 +307,11 @@ def resolve_plan(action, args, repository, issue, body, out, event_id):
     source = resolve_source(repository, issue, body, requested_commit=args.get('commit'),
                             requested_task=args.get('task'), find_delivery=action in ('pack', 'evaluate', 'replay'))
     if action == 'pack' and source['task'] is None:
-        raise ValueError('打包需要 task/manifest.json 声明任务，也可以用 /pack <任务ID>。')
+        raise ValueError('请在任务清单配置 ProgramBench 任务，或用 /pack <任务ID> 指定任务。')
     if action == 'evaluate' and source['task'] is None:
         prior = latest_suite(out.parent, event_id)
         if prior is None:
-            raise ValueError('官方评测需要 task/manifest.json 或 /evaluate <任务ID>。通用仓库可先生成测试用例。')
+            raise ValueError('请在任务清单配置 ProgramBench 任务，或用 /evaluate <任务ID> 指定任务。通用仓库可先生成测试用例。')
         action = 'replay'
     if action == 'replay':
         baseline = json.loads((prior / 'plan.json').read_text())

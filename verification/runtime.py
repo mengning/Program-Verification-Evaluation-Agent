@@ -10,10 +10,12 @@ import sys
 import threading
 import time
 
-from .catalog import LOCK, ROOT, tasks
+from .catalog import LOCK, ROOT, digest, lookup, tasks
 from .devstar import DevStarEvents, RUNTIME_PROTOCOL
 from .docker_io import docker, evaluation_label
-from .issue import issue_command, resolve_plan
+from .failure_analysis import issue_feedback, make_analysis, replay_failures, write_analysis
+from .issue import issue_command, pull_request_number, resolve_plan
+from .network import online_enabled
 from .repository import Repository, SHA
 from .repository_generation import build_command, generate_repository
 from .sandbox import build_candidate, cleanup
@@ -24,6 +26,7 @@ from .suites import REPOSITORY_RUNNER, canonical, read_suite, replay
 RUNTIME = DevStarEvents()
 MANIFEST = json.loads((ROOT / '.devstar/agent.json').read_text())
 ACTIVE = {}
+NATIVE_MESSAGE_BYTES = 8192
 
 
 def data_directory():
@@ -54,11 +57,12 @@ def context(event, body):
         raise ValueError('此 Agent 仅处理 DevStar 委托任务。')
     task_source = (body.get('task') or {}).get('source') or {}
     issue = body.get('issue') or task_source.get('issue') or {}
-    if (body.get('pull_request') is not None or issue.get('pull_request') is not None
-            or task_source.get('type') == 'pull_request' or body.get('source_event') == 'pull_request_comment'):
-        raise ValueError('请在目标仓库的 Issue 发出请求。')
+    pull = pull_request_number(body)
+    if pull is None and (body.get('pull_request') is not None or issue.get('pull_request') is not None
+                         or task_source.get('type') == 'pull_request'):
+        raise ValueError('DevStar 未将此请求绑定到有效的 PR 评论。')
     source = body.get('source')
-    issue_number = issue.get('number') or body.get('issue_number')
+    issue_number = pull or issue.get('number') or body.get('issue_number')
     if not issue_number and isinstance(source, dict):
         issue_number = source.get('issue_number')
     number = int(issue_number or 0)
@@ -131,16 +135,23 @@ def evaluate_official(repository, plan, out):
     source = stage_repository(repository, plan, out, reuse_archive=True)
     source['task_commit'] = plan['task_commit']
     save(out / 'job.json', {'task': plan['task'], 'source': source,
-                             'archive': str(out / SUBMISSION), 'data': str(data_directory())})
+                             'archive': str(out / SUBMISSION), 'data': str(data_directory()),
+                             'task_image': plan.get('task_image')})
     # Only the controller holds the service credentials. The SDK worker receives paths and pinned metadata.
-    allowed = ('PATH', 'LANG', 'LC_ALL', 'VE_REPO_IMAGE')
+    allowed = ('PATH', 'LANG', 'LC_ALL', 'VE_REPO_IMAGE', 'VE_EGRESS_PROFILE', 'VE_NETWORK_MODE',
+               'VE_UPSTREAM_PROXY', 'https_proxy', 'HTTPS_PROXY', 'PB_DOH_ENDPOINT', 'PB_DOH_JSON_ENDPOINT')
     env = {name: os.environ[name] for name in allowed if name in os.environ}
     env.update(HOME='/tmp', DOCKER_CONFIG=str(out / 'empty-docker-config'))
     ACTIVE['phase'] = 'official_evaluation'
+    error = None
     try:
         with (out / 'console.log').open('wb') as log:
             completed = subprocess.run([sys.executable, '-m', 'verification.worker', str(out)], cwd=ROOT,
                                        env=env, stdout=log, stderr=subprocess.STDOUT, timeout=7200)
+        if completed.returncode:
+            error = 'evaluation_worker_failed'
+    except subprocess.TimeoutExpired:
+        error = 'evaluation_worker_timeout'
     finally:
         try:
             remaining = docker('ps', '-aq', '--filter', 'label=' + evaluation_label(out), timeout=30).decode().split()
@@ -148,21 +159,31 @@ def evaluate_official(repository, plan, out):
             remaining = []
         if remaining:
             cleanup('rm', '-f', *remaining)
-    if completed.returncode:
-        raise ValueError('官方评测执行失败。请核对任务资源和此次运行的 console.log。')
+    if error and not (out / 'summary.json').is_file():
+        _, _, expected = lookup(plan['task'])
+        summary = {'kind': 'programbench_evaluation', 'status': 'incomplete', 'fully_resolved': False,
+                   'task': plan['task'], 'source': source, 'programbench_version': LOCK['programbench_version'],
+                   'test_revision': LOCK['test_revision'], 'staged_submission_sha256': source['submission_sha256'],
+                   'network': 'managed-online' if online_enabled() else 'none', 'error_code': error,
+                   'passed': 0, 'observed': 0, 'total': len(expected), 'missing': sorted(expected)}
+        (out / 'report.md').write_text(f"# ProgramBench 评测未完成\n\n提交 `{source['commit']}`。"
+            f"评测进程状态 `{error}`，没有可计分的结果。进程输出见 `console.log`。\n")
+        save(out / 'summary.json', summary)
     return json.loads((out / 'summary.json').read_text())
 
 
 def execute(repository, plan, out, llm):
     action = plan['action']
     if action in ('evaluate', 'pack'):
-        prepare_official(plan['task'], data_directory(), lambda phase: ACTIVE.update(phase=phase))
+        prepare_official(plan['task'], data_directory(), lambda phase: ACTIVE.update(phase=phase),
+                         prepare_test_wheels=action == 'evaluate' and not online_enabled(),
+                         candidate_image=plan.get('task_image'))
     if action == 'evaluate':
         return evaluate_official(repository, plan, out)
     if action == 'pack':
         source = stage_repository(repository, plan, out)
         source['task_commit'] = plan['task_commit']
-        return validate_submission(plan['task'], source, data_directory(), out)
+        return validate_submission(plan['task'], source, data_directory(), out, candidate_image=plan.get('task_image'))
     if action == 'generate':
         return generate(repository, plan, out, llm)
     return replay_generated(repository, plan, out)
@@ -171,8 +192,10 @@ def execute(repository, plan, out, llm):
 def result_message(out, plan, summary):
     status = summary['status']
     action = plan['action']
-    location = '/'.join(out.parts[-4:])
+    pull = plan.get('pull_request')
     headline = f"源码提交 {plan['commit']}。"
+    if pull:
+        headline = f'被测 PR #{pull}。' + headline
     if action == 'generate':
         coverage = summary['coverage']
         result = f"已验证 {summary['accepted']} 条稳定用例，运行了 {len(summary['rounds'])} 轮。"
@@ -184,24 +207,33 @@ def result_message(out, plan, summary):
         else:
             result += '套件仍需审查。'
     elif action == 'pack':
-        result = (f"submission.tar.gz 已通过离线重建，SHA-256 为 {summary['submission_sha256']}。"
-                  if status == 'packed' else f"已生成归档，离线构建退出码为 {summary['build']['exit_code']}。")
+        result = (f"submission.tar.gz 已通过重建，SHA-256 为 {summary['submission_sha256']}。"
+                  if status == 'packed' else f"已生成归档，构建退出码为 {summary['build']['exit_code']}。")
     else:
         label = f"ProgramBench 官方评测（{plan['task']}）" if action == 'evaluate' else '生成套件复测'
         result = (f"{label}通过 {summary['passed']}/{summary['total']}。"
-                  if status == 'scored' else f'{label}未完整完成，请查看工作目录报告。')
+                  if status == 'scored' else f'{label}未完整完成。')
         if action == 'evaluate':
             failed = summary.get('failed_tests', [])
             if status == 'incomplete':
-                result += f"已记录 {summary['observed']}/{summary['total']} 项官方测试。"
+                states = summary.get('states', {})
+                result += (f"已确认通过 {summary['passed']} 项，断言失败 {states.get('failure', 0)} 项，"
+                           f"未执行 {states.get('not_run', 0) + len(summary.get('missing', []))} 项。")
+            if summary.get('network_fixture'):
+                result += '\n\n本轮使用隔离的本地网络测试服务。'
+            if summary.get('network_egress'):
+                result += f"\n\n联网评测网络 `{summary['network']}`，测试快照 `{summary['test_revision']}`。"
         else:
             failed = [case for case in summary['cases'] if case['status'] != 'passed']
         if failed:
             examples = '、'.join(f"`{case['id']}`" for case in failed[:5])
             result += f'\n\n未通过或运行异常 {len(failed)} 项。示例 {examples}。'
-    return {'summary': f'{result}\n\n{headline}\n\n本地运行目录 {location}。',
-            'run': out.name, 'status': status, 'kind': summary.get('kind'),
-            'candidate_commit': plan['commit'], 'task': plan.get('task')}
+    report = {'summary': f'{result}\n\n{headline}',
+              'run': out.name, 'status': status, 'kind': summary.get('kind'),
+              'candidate_commit': plan['commit'], 'task': plan.get('task')}
+    if pull:
+        report['pr_number'] = pull
+    return report
 
 
 def run_event(event, body, target):
@@ -236,6 +268,14 @@ def run_event(event, body, target):
         else:
             summary = execute(repo, plan, out, event.get('llm') or {})
         result = result_message(out, plan, summary)
+        if plan['action'] in ('evaluate', 'replay'):
+            if plan['action'] == 'replay' and summary['passed'] != summary['total']:
+                suite, _ = load_suite(out.parent / plan['prior'], repo)
+                summary['failed_tests'] = list(replay_failures(summary, suite))
+            analysis = make_analysis(summary, repo.name, issue, plan['commit'])
+            write_analysis(out, analysis)
+            result['passed'] = summary['passed']
+            result['total'] = summary['total']
         save(reply, result)
         return result
 
@@ -252,6 +292,18 @@ def handle(event, body=None, target=None):
         return {'summary': 'Evaluate Agent 未能完成任务。\n\n' + detail, 'status': 'error'}
     finally:
         ACTIVE.clear()
+
+
+def issue_result(out, summary):
+    path = out / 'failure-analysis.json'
+    if path.is_file():
+        analysis = json.loads(path.read_text())
+        branches = analysis.pop('junit_branches', [])
+        archive = out / 'failure-analysis.zip'
+        if branches and archive.is_file():
+            analysis['junit_attachment'] = {'sha256': digest(archive), 'branches': branches}
+        summary += '\n\n' + issue_feedback(analysis)
+    return summary
 
 
 def complete_event(event):
@@ -286,12 +338,20 @@ def complete_event(event):
             if recorded.is_file():
                 result_comment_id = json.loads(recorded.read_text())
             else:
-                result_comment_id = repo.reply(issue, event_id, username, report['summary'])
+                result_comment_id = repo.reply(issue, event_id, username, issue_result(out, report['summary']))
                 save(recorded, result_comment_id)
+            attachment = out / 'failure-analysis.zip'
+            if attachment.is_file():
+                try:
+                    repo.attach_report(result_comment_id, attachment)
+                except (ValueError, OSError):
+                    print('Failure analysis attachment unavailable. Issue summary and local report retained.', flush=True)
         result = {
             'version': RUNTIME_PROTOCOL, 'task_id': native['task_id'],
             'context_sha256': native['context_sha256'], 'base_revision': base,
-            'result_comment_id': result_comment_id, 'message': report['summary'], 'report': report,
+            'result_comment_id': result_comment_id,
+            'message': report['summary'].encode()[:NATIVE_MESSAGE_BYTES].decode(errors='ignore'),
+            'report': report,
             'status': 'failed' if report.get('status') in ('error', 'incomplete', 'build_failed') else 'completed',
         }
     except (ValueError, KeyError, TypeError) as error:

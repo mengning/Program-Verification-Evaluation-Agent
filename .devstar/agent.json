@@ -22,6 +22,6 @@
     "schema_version": "v1",
     "name": "evaluate-agent",
     "display_name": "Evaluate Agent",
-    "description": "# Evaluate Agent\n\n处理目标仓库的 Issue。定位固定候选源码，在 Docker 中自动打包、评测或生成 CLI 测试，并在原 Issue 回复一次结果。\n\n- 评测候选源码可说「帮我评测」，也可用 `/evaluate [任务 ID] [--commit SHA]`。识别 ProgramBench 任务后自动生成 `submission.tar.gz`。\n- 生成可复测的 CLI 用例可说「生成测试用例」，也可用 `/generate`。在同一 Issue 回复「继续迭代」可扩充已收录的套件。\n- 复测已有套件可说「用生成的用例复测」，也可用 `/replay [--suite 运行编号] [--commit SHA]`。\n- `/pack` 单独打包并校验构建，`/catalog` 查询官方任务，`/status` 查看在线状态。\n\n任务读取仓库源码和讨论，交付评测结果与运行证据。\n\n初版测试生成支持有限时长的非交互 CLI 调用、标准输入、本地文件和最多三步文件操作。终端交互、HTTP/TCP 服务及文件监听需要后续扩展。"
+    "description": "# Evaluate Agent\n\n处理目标仓库的 Issue 和 PR。定位固定候选源码，在 Docker 中自动打包、评测或生成 CLI 测试，并在发起请求的同一讨论回复一次结果。PR 评测绑定该 PR 的头提交。\n\n- 评测候选源码可说「帮我评测」，也可用 `/evaluate [任务 ID] [--commit SHA]`。识别 ProgramBench 任务后自动生成 `submission.tar.gz`。\n- 生成可复测的 CLI 用例可说「生成测试用例」，也可用 `/generate`。在同一 Issue 回复「继续迭代」可扩充已收录的套件。\n- 复测已有套件可说「用生成的用例复测」，也可用 `/replay [--suite 运行编号] [--commit SHA]`。\n- `/pack` 单独打包并校验构建，`/catalog` 查询官方任务，`/status` 查看在线状态。\n\n任务读取仓库源码和讨论，交付评测结果与运行证据。\n\n初版测试生成支持有限时长的非交互 CLI 调用、标准输入、本地文件和最多三步文件操作。终端交互、HTTP/TCP 服务及文件监听需要后续扩展。"
   }
 }

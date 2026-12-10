@@ -7,7 +7,8 @@ import uuid
 from .catalog import LOCK, has_task, digest
 from .docker_io import docker, official_image
 from .repository_generation import build_command, discover
-from .sandbox import SANDBOX, cleanup
+from .network import job_egress
+from .sandbox import BUILD_SANDBOX, cleanup
 from .source import MAX_COMPRESSED, normalize, safe_path
 
 TASK_MANIFEST = 'task/manifest.json'
@@ -76,13 +77,15 @@ def stage_repository(repository, plan, out, *, reuse_archive=False):
     return {'repository': repository.name, 'commit': ref, **meta}
 
 
-def check_build(image, archive, log):
+def check_build(image, archive, log, *, egress=None):
     name = 've-pack-' + uuid.uuid4().hex[:14]
+    network_args = egress.args() if egress else ['--network', 'none']
     try:
-        docker('run', '-d', '--name', name, *SANDBOX, '--read-only',
-               '--tmpfs', WORKSPACE + ':rw,exec,nosuid,nodev,size=256m,mode=1777',
-               '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=256m,mode=1777',
+        docker('run', '--rm', '-d', '--name', name, *BUILD_SANDBOX, *network_args, '--read-only',
+               '--mount', f'type=volume,dst={WORKSPACE},volume-nocopy',
+               '--mount', 'type=volume,dst=/tmp,volume-nocopy',
                '--entrypoint', 'sleep', image, '960')
+        docker('exec', '--user', '0:0', name, 'chmod', '1777', WORKSPACE, '/tmp')
         command = ('tar xzf - && chmod +x ./compile.sh && ./compile.sh && '
                    'test -f ./executable && test ! -L ./executable && test -x ./executable && '
                    'sha256sum ./executable')
@@ -99,19 +102,22 @@ def check_build(image, archive, log):
         if log.is_file() and log.stat().st_size > 512 * 1024:
             with log.open('r+b') as output:
                 output.truncate(512 * 1024)
-        cleanup('rm', '-f', name)
+        cleanup('rm', '-f', '-v', name)
 
 
-def validate_submission(task, source, data_dir, out):
-    image, digests = official_image(task, data_dir)
-    code = check_build(image, out / SUBMISSION, out / 'build.log')
+def validate_submission(task, source, data_dir, out, *, candidate_image=None):
+    image, digests = official_image(task, data_dir, candidate_image=candidate_image)
+    with job_egress(docker) as egress:
+        network = egress.network if egress else 'none'
+        code = check_build(image, out / SUBMISSION, out / 'build.log', egress=egress)
     summary = {'kind': 'programbench_submission', 'status': 'packed' if code == 0 else 'build_failed',
                'schema_version': 1, 'benchmark_instance': task, 'source': source,
                'candidate_commit': source['commit'], 'submission_sha256': source['submission_sha256'],
-               'build': {'exit_code': code, 'image_id': image, 'repo_digests': digests, 'network': 'none'},
+               'build': {'exit_code': code, 'image_id': image, 'repo_digests': digests,
+                         'network': network, 'scratch': 'disposable Docker volumes'},
                'programbench_version': LOCK['programbench_version'], 'test_revision': LOCK['test_revision']}
     (out / 'report.md').write_text(
         f"# ProgramBench 提交打包\n\n任务 {task}。候选提交 {source['commit']}。\n\n"
-        f"断网重建退出码 {code}，包的 SHA-256 为 {source['submission_sha256']}。\n")
+        f"重建退出码 {code}，Docker 网络 `{network}`，包的 SHA-256 为 {source['submission_sha256']}。\n")
     (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n')
     return summary

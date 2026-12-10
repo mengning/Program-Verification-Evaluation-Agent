@@ -60,7 +60,7 @@ flowchart TD
 | `verification/source.py`、`submission.py`、`cli.py` | 归档检查、构建入口发现与注入、提交包构建验证、命令行入口。 |
 | `verification/catalog.py`、`resources.py`、`official.py`、`worker.py`、`docker_io.py` | 官方目录、数据校验、SDK 调用、镜像与运行证据。 |
 | `verification/repository_*.py`、`sandbox.py`、`probe_worker.py`、`suites.py` | 构建探测、测试输入生成、行为观测、筛选、套件封存和复测。 |
-| `manifests/programbench.json` | SDK 版本、官方数据集、固定快照与镜像标签，共四项配置。 |
+| `manifests/` | SDK 版本、官方数据集、固定快照、镜像标签及 Easy22 官方镜像摘要。 |
 | `tests/`、`.github/workflows/` | 独立的合成测试夹具、回归测试与 GitHub CI。 |
 
 `.devstar/entrypoint.sh` 直接启动随仓库发布的 Python 适配器。它通过 `agent-events/v1` 注册、轮询和发送心跳，声明 `agent-task/v1`、`one-shot` 和 `native-results/v1`。平台 Planner 使用 Agent Card 的 Markdown 描述。
@@ -71,8 +71,8 @@ flowchart TD
 
 - 在 DevStar Agent Team 添加 Agent Repository，填写本实现的 Git 地址和分支。在目标仓库配置模型连接，启用仓库级 Agent 后即可在 Issue 发请求。平台从 Dockerfile 自动构建控制器，Docker 自动创建声明的两个持久化卷。
 - 当前配置使用 Linux Docker 执行节点并挂载 Docker socket。官方 SDK 使用 Linux/amd64 任务镜像，通用构建和探测使用低权限的断网临时容器与卷。平台需要允许模板声明的挂载；Kubernetes 后端尚未验证。DevStar 实例凭据和模型密钥由控制器持有。
-- 首次评测自动拉取缺失任务镜像，从固定快照下载并校验该任务的测试归档，下载 `requirements-eval.lock.txt` 锁定的离线依赖。资源准备过程可以联网，候选构建和评测默认断网。依赖缓存按锁文件哈希分目录，资源下载通过锁与原子发布避免半成品被使用。
-- `VE_DATA_DIR` 指向可写资源卷。可选的 `image-pins.json` 将任务 ID 映射到官方同名镜像的 `@sha256` 引用。未配置时使用版本配置中的官方标签，并在报告记录实际镜像标识。
+- 首次评测自动拉取缺失任务镜像，从固定快照下载并校验任务测试归档。官方编译和测试默认经每轮自动创建的内部网桥和临时网关联网，测试插件版本由 `requirements-eval.lock.txt` 约束。显式离线模式使用锁定依赖缓存。资源下载通过锁与原子发布避免半成品被使用。
+- `VE_DATA_DIR` 指向可写资源卷。Easy22 使用模板锁定的镜像摘要，候选或管理员配置的摘要必须一致。其他任务可通过 `image-pins.json` 指定同名官方镜像的 `@sha256` 引用，缺省使用版本配置的官方标签。报告记录实际镜像标识。
 - `VE_STATE_DIR` 指向可写状态卷。每个事件写入 `repositories/<仓库 ID>/issue-<编号>/run-<事件 ID>/`，保存计划、报告、归档或生成套件。重复投递复用结果，Agent 重启后可继续同一 Issue 的套件。
 - 生成测试时根据构建配方按需构建 `.devstar/Dockerfile.native` 中的 C/C++、Python、Go 或 Rust 工具链镜像，并以 Dockerfile 哈希区分缓存。目标项目仍需具备离线构建所需的依赖。特殊系统库、vendored 依赖或模块缓存可以通过 `VE_NATIVE_BUILD_IMAGE` 指定自备镜像。
 - `prepare` 是可选的缓存预热与排查入口。完全离线节点需要预先迁移完整资源缓存和镜像；普通联网部署无需用户手工初始化资源卷。
