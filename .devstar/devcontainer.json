@@ -9,7 +9,7 @@
     "source=program-verification-state,target=/opt/verification-state,type=volume"
   ],
   "containerEnv": {
-    "VE_DATA_DIR": "/opt/verification-data",
+    "VE_DATA_DIR": "/opt/verification-data/releases/1.2.5-5954a19",
     "VE_STATE_DIR": "/opt/verification-state"
   },
   "build": {

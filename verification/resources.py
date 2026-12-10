@@ -77,21 +77,24 @@ def prepare_wheels(data_dir, *, cache_only=False):
     return destination
 
 
-def prepare_official(task, data_dir, notify=lambda phase: None, *, cache_only=False):
+def prepare_official(task, data_dir, notify=lambda phase: None, *, cache_only=False, prepare_test_wheels=True,
+                     candidate_image=None):
     lookup(task)
     with resource_lock(data_dir, task):
         notify('preparing_task_image')
         try:
-            official_image(task, data_dir)
+            official_image(task, data_dir, candidate_image=candidate_image)
         except ValueError:
             if cache_only:
                 raise
-            docker('pull', '--platform', 'linux/amd64', official_ref(task, data_dir), timeout=1800)
-            official_image(task, data_dir)
+            docker('pull', '--platform', 'linux/amd64', official_ref(task, data_dir, candidate_image=candidate_image),
+                   timeout=1800)
+            official_image(task, data_dir, candidate_image=candidate_image)
         notify('preparing_test_resources')
         prepare_blobs(data_dir, task, cache_only=cache_only)
-    notify('preparing_evaluator_dependencies')
-    prepare_wheels(data_dir, cache_only=cache_only)
+    if prepare_test_wheels:
+        notify('preparing_evaluator_dependencies')
+        prepare_wheels(data_dir, cache_only=cache_only)
     ensure_image(os.getenv('VE_REPO_IMAGE', 'python:3.12-slim'), cache_only=cache_only)
 
 

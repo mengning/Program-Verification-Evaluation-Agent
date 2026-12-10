@@ -1,0 +1,94 @@
+{
+  "programbench_version": "1.2.5",
+  "test_revision": "5954a1957b5e0d770ec2c5523506abd212806315",
+  "tasks": {
+    "abishekvashok__cmatrix.5c082c6": {
+      "image": "programbench/abishekvashok_1776_cmatrix.5c082c6@sha256:e6c6758f3d63102bd19d779c091201b823a257e6abf015b623022b2bf72dd298",
+      "upstream": "abishekvashok/cmatrix"
+    },
+    "anordal__shellharden.6a6ffd4": {
+      "image": "programbench/anordal_1776_shellharden.6a6ffd4@sha256:edc2e46ef6a1826c7a71095769a7c6c68873f358f0050a59c134aacb4ec5c18b",
+      "upstream": "anordal/shellharden"
+    },
+    "arthursonzogni__json-tui.17a22b6": {
+      "image": "programbench/arthursonzogni_1776_json-tui.17a22b6@sha256:fe34cb723e3c4f3ba2a430e8fd46620698aa8ddd3741aa21708588fee720d01c",
+      "upstream": "ArthurSonzogni/json-tui"
+    },
+    "astaxie__bat.17d1080": {
+      "image": "programbench/astaxie_1776_bat.17d1080@sha256:f5c95b6f36d321d3f70ba6d5211c906e77a93d367f00849af6ef6c015a55a9aa",
+      "upstream": "astaxie/bat"
+    },
+    "clog-tool__clog-cli.7066cba": {
+      "image": "programbench/clog-tool_1776_clog-cli.7066cba@sha256:22f7c77393e75476373fb245261c56c9909fe2cfe2dc8fd691c3627760fa3468",
+      "upstream": "clog-tool/clog-cli"
+    },
+    "cmatsuoka__figlet.202a0a8": {
+      "image": "programbench/cmatsuoka_1776_figlet.202a0a8@sha256:cb7cb91db6bbea1e2753a3c05aa338c1154e7e81712b10a3d9aff0c676c6ea46",
+      "upstream": "cmatsuoka/figlet"
+    },
+    "cslarsen__jp2a.61d205f": {
+      "image": "programbench/cslarsen_1776_jp2a.61d205f@sha256:029b62b8e389fa3a0befb9dd0c5b88c39507ba2de075cdb44ce7e7dc3d49105f",
+      "upstream": "cslarsen/jp2a"
+    },
+    "drew-alleman__datasurgeon.d257cee": {
+      "image": "programbench/drew-alleman_1776_datasurgeon.d257cee@sha256:344b5f872ab6305ef32cad7044758f383d4e2609642d3db61eb8e146274c9fe9",
+      "upstream": "Drew-Alleman/DataSurgeon"
+    },
+    "eliukblau__pixterm.1a93fd5": {
+      "image": "programbench/eliukblau_1776_pixterm.1a93fd5@sha256:6ccb2f7b49a45d32a343103d1f87f40d83dec6075d2befeed9c4e8e5e1a3e58c",
+      "upstream": "eliukblau/pixterm"
+    },
+    "eradman__entr.8e2e8b4": {
+      "image": "programbench/eradman_1776_entr.8e2e8b4@sha256:c09aef03ce568178c4ed3231f0e72a73782d24072f1717669d078b252e5a7252",
+      "upstream": "eradman/entr"
+    },
+    "kisielk__errcheck.dacab89": {
+      "image": "programbench/kisielk_1776_errcheck.dacab89@sha256:cf2b6e2d2164bcfdc05806263f045d7d61d12cc56da23f9737c18a5d09e2067f",
+      "upstream": "kisielk/errcheck"
+    },
+    "mgdm__htmlq.6e31bc8": {
+      "image": "programbench/mgdm_1776_htmlq.6e31bc8@sha256:f02be8a84a55096596be3e20629c6248223dd199546185bdb4b7734bf88629ff",
+      "upstream": "mgdm/htmlq"
+    },
+    "mibk__dupl.1bf052b": {
+      "image": "programbench/mibk_1776_dupl.1bf052b@sha256:3cd268d96281fc1e3f91fb336f5d926497600afb6a1bae0a1bbf9f58d35a6174",
+      "upstream": "mibk/dupl"
+    },
+    "miserlou__loop.209927c": {
+      "image": "programbench/miserlou_1776_loop.209927c@sha256:7b9b165b1973c8aa52fdeb406c3586e5a1256b4720d4a222babb1f5bec763465",
+      "upstream": "Miserlou/Loop"
+    },
+    "multiprocessio__dsq.c3ae0ba": {
+      "image": "programbench/multiprocessio_1776_dsq.c3ae0ba@sha256:b93dda58591ab9124e669d99120d48b9f3de165af297c7003fc226024ede3d26",
+      "upstream": "multiprocessio/dsq"
+    },
+    "nachoparker__dutree.44e877d": {
+      "image": "programbench/nachoparker_1776_dutree.44e877d@sha256:8910bf72066217aa3eece657ee45a2c0fc89c33bc98609ddb7bef3a6b09e555f",
+      "upstream": "nachoparker/dutree"
+    },
+    "rbakbashev__elfcat.52f8cc7": {
+      "image": "programbench/rbakbashev_1776_elfcat.52f8cc7@sha256:74b4cd4e000b9b250b061fe9c9a94693cc388b446fa3bae9ae5f10df16194ddb",
+      "upstream": "rbakbashev/elfcat"
+    },
+    "rs__curlie.5dfcbb1": {
+      "image": "programbench/rs_1776_curlie.5dfcbb1@sha256:ed6f9fdbd62a66dedf886ce684368781f3e398224884082f394cb28dca4bf760",
+      "upstream": "rs/curlie"
+    },
+    "rs__jplot.2a54bcc": {
+      "image": "programbench/rs_1776_jplot.2a54bcc@sha256:ca52d932fda1a44c15ecc3cea7e81bb77bb09e42eed8cc74b6f8974f436194e8",
+      "upstream": "rs/jplot"
+    },
+    "sclevine__yj.8016400": {
+      "image": "programbench/sclevine_1776_yj.8016400@sha256:7c342d9dc3a7cdd540628f3be751625315a57c4d743a3d5324d368da00010c66",
+      "upstream": "sclevine/yj"
+    },
+    "sheepla__pingu.926d475": {
+      "image": "programbench/sheepla_1776_pingu.926d475@sha256:b7756c7ce7ea65e7a307ebfff3175e5fcabd5cdc8ab2bfac16e3646e87794e69",
+      "upstream": "sheepla/pingu"
+    },
+    "sirwart__ripsecrets.34c9e03": {
+      "image": "programbench/sirwart_1776_ripsecrets.34c9e03@sha256:02e1ffca49a513237ec9689baa2a3b8d2d297ad402f61bf31e3f3adbc70f7482",
+      "upstream": "sirwart/ripsecrets"
+    }
+  }
+}

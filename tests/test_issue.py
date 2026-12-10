@@ -1,3 +1,5 @@
+import base64
+import gzip
 import hashlib
 import json
 import os
@@ -8,9 +10,10 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from verification import runtime
-from verification.issue import command, issue_command, resolve_plan, resolve_source
+from verification.issue import ROUND_LIMIT, command, issue_command, resolve_plan, resolve_source
 from verification.repository import Repository
 from test_submission import MAKE, SOURCE, TASK, tar_bytes
 
@@ -50,7 +53,45 @@ def native_event(instruction, *, comment_text='请评测当前代码'):
             'credentials': {'service_account': {'token': 'event-token', 'username': 'evaluation-bot'}}}
 
 
+def native_pr_event(instruction):
+    event = native_event(instruction)
+    body = event['body']
+    body.update(source_event='pull_request_comment', pull_request={'number': 9})
+    body['issue']['number'] = 9
+    body['runtime_task']['source']['issue_number'] = 9
+    body['runtime_task']['repository']['base_revision'] = SOLVED
+    return event
+
+
 class IssueTests(unittest.TestCase):
+    def test_natural_reevaluation_uses_official_evaluate(self):
+        action, _ = issue_command(native_event('帮我复评修复后的源码')['body'])
+        self.assertEqual('evaluate', action)
+
+    def test_natural_evaluation_can_report_generated_suite_differences(self):
+        repo = repository()
+        event = native_event('帮我评测')
+        summary = {'kind': 'generated_cli_replay', 'status': 'scored', 'suite_id': 'locked-suite',
+                   'passed': 0, 'total': 1, 'cases': [{'id': 'one', 'status': 'failed',
+                   'name': 'count a line', 'category': 'input', 'actual': {'exit': 0, 'stdout': 'Mgo=', 'stderr': ''}}]}
+        suite = {'cases': [{'id': 'one', 'input': {'argv': ['-n']},
+                            'expected': {'exit': 0, 'stdout': 'MQo=', 'stderr': ''}}]}
+        plan = {'action': 'replay', 'prior': 'run-12', 'commit': SOLVED}
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'VE_STATE_DIR': tmp}),
+              patch('verification.runtime.resolve_plan', return_value=plan),
+              patch('verification.runtime.execute', return_value=summary),
+              patch('verification.runtime.load_suite', return_value=(suite, {}))):
+            result = runtime.handle(event, event['body'], (repo, 7, 1, 'evaluate-agent'))
+            path = next(Path(tmp).rglob('failure-analysis.json'))
+            analysis = json.loads(path.read_text())
+            self.assertEqual('generated-cli-failure-analysis/v1', analysis['schema'])
+            self.assertEqual(SOLVED, analysis['candidate_commit'])
+            self.assertEqual('locked-suite', analysis['suite_id'])
+            self.assertEqual('output', analysis['groups'][0]['id'])
+            self.assertIn('期望 b\'1\\n\'，实际 b\'2\\n\'', analysis['failed_tests'][0]['message'])
+            self.assertTrue(path.with_suffix('.zip').is_file())
+            self.assertIn('0/1', result['summary'])
+
     def setUp(self):
         # Request-resolution tests use synthetic task identities without the optional SDK.
         catalog = patch('verification.catalog.official_instances', return_value={TASK: {}, 'tomnomnom__gron.88a6234': {}})
@@ -132,6 +173,66 @@ class IssueTests(unittest.TestCase):
                 repo.return_value.reply.assert_not_called()
                 ack.assert_not_called()
 
+    def test_plain_pr_is_scored_and_replied_to_without_a_solver_marker(self):
+        repo = repository()
+        pull = {'state': 'open', 'head': {'sha': SOLVED, 'repo': {'full_name': NAME}, 'ref': 'feature/cli'},
+                'base': {'sha': HEAD}}
+        repo.api.return_value = pull
+        repo.file.side_effect = lambda path, ref, **_: (json.dumps({'schema_version': 1, 'task_id': TASK,
+                'solution_dir': '.'}).encode() if path == 'task/manifest.json' and ref == HEAD else None)
+        repo.reply.return_value = 21
+        event = native_pr_event('帮我评测当前 PR')
+        summary = {'status': 'scored', 'kind': 'programbench_evaluation', 'passed': 1, 'total': 1,
+                   'task': TASK, 'test_revision': runtime.LOCK['test_revision']}
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, {'DEVSTAR_AGENT_SCOPE_REPO_ID': '7', 'VE_STATE_DIR': tmp}),
+              patch.object(runtime.RUNTIME, 'platform_url', return_value=BASE),
+              patch('verification.runtime.Repository', return_value=repo),
+              patch('verification.runtime.execute', return_value=summary) as execute,
+              patch.object(runtime.RUNTIME, 'ack') as ack):
+            runtime.complete_event(event)
+            plan = execute.call_args.args[1]
+            self.assertEqual({'action': 'evaluate', 'task': TASK, 'task_commit': HEAD, 'commit': SOLVED,
+                              'pull_request': 9, 'source_dir': None, 'prior': None, 'rounds': ROUND_LIMIT}, plan)
+            repo.api.assert_called_once_with('/pulls/9')
+            repo.file.assert_called_once_with('task/manifest.json', HEAD, optional=True, limit=65536)
+            self.assertEqual(9, repo.reply.call_args.args[0])
+            result = ack.call_args.args[1]
+            self.assertEqual(21, result['result_comment_id'])
+            self.assertEqual(9, result['report']['pr_number'])
+            self.assertIn('被测 PR #9', result['message'])
+
+    def test_pr_request_rejects_a_changed_head_or_a_fork(self):
+        repo = repository()
+        head = {'sha': OTHER, 'repo': {'full_name': NAME}}
+        repo.api.return_value = {'state': 'open', 'head': head, 'base': {'sha': HEAD}}
+        body = native_pr_event('帮我评测当前 PR')['body']
+        with self.assertRaisesRegex(ValueError, 'PR 头提交与请求不一致'):
+            resolve_source(repo, 9, body, requested_task=TASK, find_delivery=True)
+        head.update(sha=SOLVED, repo={'full_name': 'outside/fork'})
+        with self.assertRaisesRegex(ValueError, '评测需要同仓'):
+            resolve_source(repo, 9, body, requested_task=TASK, find_delivery=True)
+
+    def test_incomplete_evaluation_attaches_available_worker_logs_without_junit(self):
+        repo = repository()
+        event = native_pr_event('帮我评测当前 PR')
+        summary = {'status': 'incomplete', 'kind': 'programbench_evaluation', 'passed': 0, 'total': 1,
+                   'missing': ['branch/case'], 'task': TASK, 'test_revision': runtime.LOCK['test_revision']}
+        plan = {'action': 'evaluate', 'task': TASK, 'commit': SOLVED, 'pull_request': 9}
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'VE_STATE_DIR': tmp}),
+              patch('verification.runtime.resolve_plan', return_value=plan),
+              patch('verification.runtime.execute', return_value=summary)):
+            out = runtime.event_directory(7, 9, 40)
+            out.mkdir(parents=True)
+            (out / 'console.log').write_text('worker stopped before creating JUnit\n')
+            (out / 'evaluation.json.gz').write_bytes(gzip.compress(b'{"log":[]}'))
+            report = runtime.handle(event, event['body'], (repo, 7, 9, 'evaluate-agent'))
+            with ZipFile(out / 'failure-analysis.zip') as archive:
+                self.assertEqual(b'worker stopped before creating JUnit\n', archive.read('logs/console.log'))
+                self.assertIn('logs/evaluation.json.gz', archive.namelist())
+                self.assertFalse(any(name.startswith('junit/') for name in archive.namelist()))
+            self.assertIn('构建和运行日志', runtime.issue_result(out, report['summary']))
+
     def test_register_advertises_the_native_task_contract(self):
         with (patch.dict(os.environ, {'DEVSTAR_AGENT_SCOPE_REPO_ID': '7'}),
               patch.object(runtime.RUNTIME, 'register') as register):
@@ -161,6 +262,26 @@ class IssueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '任务 ID 不一致'):
             resolve_source(repo, 1, comment('@evaluate-agent 帮我评测'),
                            requested_task='tomnomnom__gron.88a6234', find_delivery=True)
+
+    def test_source_only_issue_uses_the_delivered_open_pr_head_and_image(self):
+        repo = repository()
+        image = 'programbench/example@sha256:' + 'd' * 64
+        delivery = {'schema_version': 1, 'task': TASK, 'task_commit': HEAD,
+                    'source_dir': 'solution', 'task_image': image}
+        repo.file.side_effect = lambda path, ref, **_: (json.dumps(delivery).encode()
+            if path == 'candidate.json' and ref in (SOLVED, OTHER) else None)
+        body = f'[源码 PR #3](https://public.example/{NAME}/pulls/3) · {SOLVER_LINK}\n\n<!-- dsh-result:18 -->'
+        comments = [{'id': 18, 'body': body, 'user': {'restricted': True, 'active': False}},
+                    {'id': 19, 'body': body.replace(SOLVED, OTHER), 'user': {'active': True}}]
+        pr = {'state': 'open', 'head': {'sha': SOLVED, 'repo': {'full_name': NAME},
+                                        'ref': 'solver/dsh-issue-1-event-18'}}
+        repo.api.side_effect = lambda path: pr if path == '/pulls/3' else comments
+        plan = resolve_source(repo, 1, comment('@evaluate-agent 帮我评测'), find_delivery=True)
+        self.assertEqual({'task': TASK, 'task_commit': HEAD, 'commit': SOLVED,
+                          'source_dir': 'solution', 'task_image': image}, plan)
+        pr['head']['sha'] = OTHER
+        with self.assertRaisesRegex(ValueError, '与当前 PR 不一致'):
+            resolve_source(repo, 1, comment('@evaluate-agent 帮我评测'), find_delivery=True)
 
     def test_generic_evaluate_replays_latest_admitted_issue_suite(self):
         repo = repository()
@@ -198,6 +319,9 @@ class IssueTests(unittest.TestCase):
         event = {'event_id': 40, 'repository': {'full_name': NAME, 'id': 7},
                  'body': comment('@evaluate-agent 帮我评测'),
                  'credentials': {'service_account': {'token': 'repository-test-token'}}}
+        branch = '0123456789ab'
+        case_id = branch + '/tests.example.test_output'
+        junit = gzip.compress(b'<testsuite><testcase><failure>Complete failure traceback</failure></testcase></testsuite>')
 
         def worker(argv, *, env, **_options):
             self.assertEqual([sys.executable, '-m', 'verification.worker'], argv[:3])
@@ -211,8 +335,15 @@ class IssueTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), job['source']['submission_sha256'])
             with tarfile.open(archive) as bundle:
                 self.assertEqual({'compile.sh', 'Makefile', 'notes.c'}, set(bundle.getnames()))
-            (out / 'summary.json').write_text('{"status":"scored","passed":7,"total":8}')
+            (out / 'summary.json').write_text(json.dumps({
+                'status': 'scored', 'passed': 7, 'total': 8, 'task': TASK,
+                'test_revision': runtime.LOCK['test_revision'],
+                'failed_tests': [{'id': case_id, 'status': 'failure', 'message': 'assert b"one" in stdout'}],
+            }))
             (out / 'report.md').write_text('Local score')
+            (out / 'junit').mkdir()
+            (out / 'junit' / (branch + '.xml.gz')).write_bytes(junit)
+            (out / 'junit' / '123456789abc.xml.gz').write_bytes(gzip.compress(b'<testsuite/>'))
             return SimpleNamespace(returncode=0)
 
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
@@ -230,6 +361,24 @@ class IssueTests(unittest.TestCase):
                 self.assertEqual(1, execute.call_count)
                 self.assertEqual(1, prepare.call_count)
                 self.assertEqual(TASK, prepare.call_args.args[0])
+                report = next(Path(tmp).rglob('failure-analysis.json'))
+                analysis = json.loads(report.read_text())
+                self.assertEqual(SOLVED, analysis['candidate_commit'])
+                self.assertEqual(case_id, analysis['failed_tests'][0]['id'])
+                bundle = report.with_suffix('.zip')
+                with ZipFile(bundle) as attachment:
+                    name = f'junit/{branch}.xml.gz'
+                    self.assertEqual({'failure-analysis.md', 'failure-analysis.json', name}, set(attachment.namelist()))
+                    self.assertEqual(junit, attachment.read(name))
+                details = runtime.issue_result(report.parent, one['summary'])
+                self.assertIn('未通过用例分析', details)
+                marker = next(line for line in details.splitlines() if line.startswith('<!-- evaluate-feedback/v1 '))
+                feedback = json.loads(base64.b64decode(marker.split()[2]))
+                self.assertEqual({'sha256': hashlib.sha256(bundle.read_bytes()).hexdigest(), 'branches': [branch]},
+                                 feedback['junit_attachment'])
+                self.assertNotIn('Complete failure traceback', details)
+                self.assertNotIn('本地运行目录', details)
+                self.assertLess(len(one['summary'].encode()), runtime.NATIVE_MESSAGE_BYTES)
         self.assertEqual('scored', one['status'])
         self.assertIn('7/8', one['summary'])
         repo.source_archive.assert_called_once_with(SOLVED)
