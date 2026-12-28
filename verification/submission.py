@@ -136,7 +136,7 @@ def _stage_repository(repository, plan, out, *, reuse_archive):
         meta = stage_source(repository.source_archive(ref), out, source_dir=plan.get('source_dir'),
                             inputs=plan['inputs'], custom=custom_build(plan))
         return {'repository': repository.name, 'commit': ref, **meta}
-    if reuse_archive and not plan.get('upstream_commit'):
+    if reuse_archive and not plan.get('upstream_commit') and not plan.get('task_sources'):
         data = repository.file(SUBMISSION, ref, optional=True, limit=MAX_COMPRESSED)
         if data is not None:
             meta = normalize(data, out / SUBMISSION)

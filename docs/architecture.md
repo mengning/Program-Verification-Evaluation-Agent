@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TD
-    A[目标仓库的 Issue 评论] --> B[DevStar 投递 Agent 事件]
+    A[目标仓库的 Issue 或 PR 评论] --> B[DevStar 投递 Agent 事件]
     B --> C[解析请求并锁定源码提交]
     C --> D{运行方式}
     D -->|ProgramBench 评测| E[准备 submission.tar.gz]
@@ -15,16 +15,21 @@ flowchart TD
     F --> J[记录本地报告与结构化证据]
     H --> J
     I --> J
-    J --> K[Bot 在原 Issue 回复一次]
+    J --> K[Bot 在原讨论回复一次]
     K --> L[回传结果评论 ID 和任务回执]
 ```
 
 ### 官方评测与源码打包
 
+在同仓开放的 PR 下发起评测时，锁定事件对应的来源分支提交。无任务清单或候选元数据时，将当前请求、PR 和唯一关联工单中的任务声明与可识别的上游版本交叉核对。编号和名称只从固定目录中选取，冲突或歧义时停止。自动识别后用当前提交的源码打包，不使用仓库里已有的提交包。结构化反馈中的 `task_sources` 标明提供任务声明的 `issue`、`pr` 或 `request`。
+
+在普通 Issue 下直接请求评测时沿用以下流程。
+
 1. Agent 从请求参数、同仓库固定链接、Issue 交付记录或默认分支解析候选。优先级依次为 `/evaluate --commit`、当前评论中的固定提交链接、Issue 正文中的固定提交链接、最近一条带固定候选链接及 `candidate.json` 的较早评论、默认分支最新提交。请求带有多个不同的固定提交时，需要明确指定一个。
 2. `task/manifest.json` 提供官方任务 ID 与可选的 `solution_dir`。执行 Agent 也可以在候选提交的 `candidate.json` 中记录 `task_commit`、`task` 和 `source_dir`。仓库可以配置源码目录，省略时按 `solution/` 或根目录解析。运行计划锁定候选和任务提交。
 3. 从 Git 读取固定提交的源码，清理 tar 路径和文件模式，保留已有 `compile.sh`，或者从识别出的构建声明生成它。归档根目录为源码和 `compile.sh`，构建时生成 `./executable`。任务仓库已有合规提交包时，评测也能复用并校验它。独立 `pack` 命令会重新从源码打包，在官方镜像中验证构建。
-4. 通过固定的 ProgramBench `1.2.5` SDK 执行官方测试，从 SDK 读取有效测试分支，并按固定官方快照的校验信息验证归档，并以官方有效测试记录统计通过数。使用本地 Docker 镜像 ID 运行并记录 registry digest。评测结果包含完整分数 `scored` 或不完整状态 `incomplete`。`summary.json` 保留失败项、缺失项和基础设施错误，原始结果留在 `evaluation.json.gz` 和各分支的 `junit/`。每轮使用独立执行环境。
+4. 编译完成后，评测 Agent 将隔离工作区内 `tests/`、`test/` 下的候选 pytest 模块（`test_*.py`、`*_test.py`、`conftest.py`）移到临时目录。此时官方测试尚未解包。原始提交和源码包保留这些文件，构建时可用。官方测试可以使用相同的文件名。
+5. 通过固定的 ProgramBench `1.2.5` SDK 执行官方测试，从 SDK 读取有效测试分支，并按固定官方快照的校验信息验证归档，并以官方有效测试记录统计通过数。使用本地 Docker 镜像 ID 运行并记录 registry digest。评测结果包含完整分数 `scored` 或不完整状态 `incomplete`。`summary.json` 保留失败项、缺失项和基础设施错误，原始结果留在 `evaluation.json.gz` 和各分支的 `junit/`。每轮使用独立执行环境。
 
 ### 通用 CLI 用例生成与复测
 

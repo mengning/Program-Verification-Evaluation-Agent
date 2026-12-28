@@ -142,7 +142,7 @@ def evaluate_official(repository, plan, out, resources, data, pin):
     ACTIVE['phase'] = 'pack'
     source = stage_repository(repository, plan, out, reuse_archive=True)
     source['task_commit'] = plan['task_commit']
-    for key in ('upstream_commit', 'linked_issue'):
+    for key in ('upstream_commit', 'linked_issue', 'task_sources'):
         if plan.get(key):
             source[key] = plan[key]
     from .portable_image import PortableResources

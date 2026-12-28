@@ -6,7 +6,7 @@ import shlex
 from urllib.parse import unquote
 
 from .catalog import has_task
-from . import candidate, intent, project
+from . import candidate, intent, project, task_reference
 from .devstar import RUNTIME_PROTOCOL, TASK_CONTRACT
 from .repository import SHA
 from .repository_generation import CONTINUATION_ROUNDS, MAX_ROUNDS, ROUND_LIMIT
@@ -292,6 +292,13 @@ def resolve_pull_source(repository, number, body, requested_commit, requested_ta
               'source_dir': source_directory(directory, lambda: repository.is_directory('solution', ref))}
     if find_delivery and not manifest and not delivery:
         result['pr_base'] = task_ref
+    elif find_delivery:
+        # Preconfigured deliveries skip candidate selection, but may not override
+        # a contradictory task explicitly named in the issue or this request.
+        linked = project.linked_issue(repository, pull)
+        request = task_instruction(body) or (body.get('comment') or {}).get('body', '')
+        fields = task_reference.context(linked, pull.get('title'), pull.get('body'), request)
+        task_reference.resolve(fields, candidate.TREES, requested=task)
     if delivery and 'task_image' in delivery:
         result['task_image'] = delivery['task_image']
     return result
@@ -349,12 +356,13 @@ def resolve_plan(action, args, repository, issue, body, out, event_id, *, recove
     if action == 'pack' and source['task'] is None:
         raise ValueError('请在任务清单配置 ProgramBench 任务，或用 /pack <任务ID> 指定任务。')
     if action == 'evaluate' and source['task'] is None:
+        request = task_instruction(body) or (body.get('comment') or {}).get('body', '')
+        if task_reference.OFFICIAL.search(request):
+            raise ValueError('没有找到 ProgramBench 任务，请用 /evaluate <任务 ID> 指定。')
         prior = find_previous()
         if prior is not None:
             action = 'replay'
-        elif source.get('pull_request') and not re.search(
-                r'ProgramBench|官方(?:评测|测试|用例)', task_instruction(body) or
-                (body.get('comment') or {}).get('body', ''), re.I):
+        elif source.get('pull_request'):
             action = 'project'
             source['source_dir'] = None
         else:

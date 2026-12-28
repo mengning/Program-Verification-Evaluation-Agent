@@ -126,7 +126,7 @@ def make_analysis(summary, repository, issue, commit):
                               linked_issue=source.get('linked_issue'),
                               executable_sha256=summary.get('built_executable_sha256'),
                               submission_sha256=summary.get('staged_submission_sha256'))
-            for key in ('script', 'binary', 'selection'):
+            for key in ('script', 'binary', 'selection', 'task_sources'):
                 if source.get(key):
                     provenance[key] = source[key]
             for key in ('image_id', 'repo_digests', 'test_metadata_sha256', 'programbench_version',

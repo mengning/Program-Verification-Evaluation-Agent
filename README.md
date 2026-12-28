@@ -18,13 +18,11 @@ Program-Verification-Evaluation-Agent 是面向 DevStar Agent Team 的独立评�
 
 本例在 DevStar 上让一个通用编程 Agent 实现 FIGlet，再由本仓库的评测 Agent 运行官方用例。编程 Agent 以 DeepSeek Harness 为例，也可以换成能读取工单、提交代码并根据反馈更新原合并请求的其他 Agent。已有候选实现时，可以由开发者直接提交合并请求。
 
-### 1. 创建任务仓库
+### 1. 准备任务仓库
 
-**从 ProgramBench 查版本，从项目原始 GitHub 仓库取源码。** 在[官方任务目录](https://github.com/facebookresearch/ProgramBench/tree/v1.2.5/src/programbench/data/tasks)中选一个任务，打开它的 `task.yaml`。`repository` 是上游仓库，`commit` 是本任务使用的提交。直接导入上游最新版本可能导致评测无法识别任务。
+直接使用已有需求工单或规格所在的 DevStar 仓库。新建仓库时勾选初始化 README，让默认分支有一次提交。无需导入原项目源码、添加 `task/manifest.json` 或上传官方用例和镜像。
 
-以 [FIGlet 的任务定义](https://github.com/facebookresearch/ProgramBench/blob/v1.2.5/src/programbench/data/tasks/cmatsuoka__figlet.202a0a8/task.yaml) 为例，在 DevStar 新建空仓库 `figlet-demo`，将 [cmatsuoka/figlet 的指定提交](https://github.com/cmatsuoka/figlet/tree/202a0a8110650a943f1125f536b3bb455cf72ee1) 推送到默认分支 `main`。也可以把这个版本的完整源码重新提交到仓库根目录。请保留原目录结构、文件内容、文档、字体和许可证，跳过平台自动生成的 README 等初始化文件。
-
-任务仓库只需要对应版本的参考源码。无需复制本仓库、添加 `task/manifest.json` 或上传官方测试和镜像。
+从 [ProgramBench 任务目录](https://github.com/facebookresearch/ProgramBench/tree/v1.2.5/src/programbench/data/tasks)选择目标。把完整任务编号或唯一的项目名写在工单开头，例如 `ProgramBench 任务：FIGlet`。同名项目请使用完整编号。
 
 ### 2. 在 Agent Team 中启动实例
 
@@ -43,27 +41,28 @@ https://github.com/mengning/Program-Verification-Evaluation-Agent.git
 
 ### 3. 在工单中请求实现
 
-新建工单，标题可写「实现可独立构建的 FIGlet 兼容命令行程序」。
+新建工单或补充已有工单，标题可写「实现可独立构建的 FIGlet 兼容命令行程序」。
 
 工单要写清 **程序用途、验收行为和交付方式**。示例中的行为复现和构建要求参考 [ProgramBench 官方基线的提示词](https://github.com/SWE-agent/mini-swe-agent/blob/eea7bc9f9c5eed05a176203c4eb8734c95d26e1e/src/minisweagent/config/benchmarks/programbench.yaml#L64-L88)。具体的命令行行为来自 FIGlet 的 [README](https://github.com/cmatsuoka/figlet/blob/202a0a8110650a943f1125f536b3bb455cf72ee1/README) 和[命令行手册](https://github.com/cmatsuoka/figlet/blob/202a0a8110650a943f1125f536b3bb455cf72ee1/figlet.6)。编写工单无需查看官方用例或断言。
 
-[ProgramBench 官方实验](https://arxiv.org/pdf/2605.03546#page=19)要求根据参考程序的可观察行为和文档独立实现。本例允许联网和复用仓库源码，使用固定的官方测试快照进行工程验证，成绩只反映这一条件下的表现。
+本例可联网查阅文档和获取依赖，使用固定官方测试快照进行工程验证。请将已确认的需求和交付要求写进工单正文，便于编程 Agent 与评测 Agent 共同读取。
 
-**为什么约定交付目录和构建脚本？** 本例把新代码放进 `solution/`，便于评测时只打包候选实现，保留原始参考文件。按官方构建要求，评测环境会在解包后的根目录运行 `compile.sh`，再用生成的 `./executable` 执行用例。
+**为什么约定交付目录和构建脚本？** 把实现放在 `solution/` 便于单独打包。评测环境会在解包后的根目录运行 `compile.sh`，再用生成的 `./executable` 执行用例。
 
 ```text
-请用 C 实现一个与 FIGlet 行为兼容的命令行程序，把输入文字转换成字符画标题。
-请先阅读 README 和命令行手册，构建并运行本仓库的参考程序，比较不同输入下的实际行为。
+ProgramBench 任务：FIGlet。
+
+请用 C 独立实现一个与 FIGlet 行为兼容的命令行程序，把输入文字转换成字符画标题。
+参考公开文档，准备允许分发的字体及控制文件，保留来源和许可。
 
 验收要求
 - 支持命令行文本和标准输入，处理多行、空行、长文本和非 ASCII 输入。
 - 保持字体和控制文件的查找规则，以及宽度、对齐、间距和文字方向等行为。
 - 对帮助、版本、非法参数、字体缺失等场景，核对标准输出、标准错误和退出状态。
-- 以相同运行条件下参考程序的实际行为为准。
+- 根据已确认的规格和公开文档编写回归测试。
 
 交付要求
-- 在 solution/ 中提交完整源码和必要资源，保持原有参考文件不变。
-- 可以复用仓库代码，请注明来源并保留许可。
+- 在 solution/ 中提交完整源码、必要资源和许可。
 - 提供可执行的 solution/compile.sh，在该目录执行后生成 ./executable。
 - 运行时不得调用原版 figlet 或依赖构建机器的目录，不提交编译产物。
 - 实际构建、运行项目测试并补充回归测试，通过合并请求交付源码。
@@ -83,13 +82,15 @@ https://github.com/mengning/Program-Verification-Evaluation-Agent.git
 
 **在哪个合并请求下评论，就评测哪一个。** 即使仓库中有更新的合并请求，评测目标也不会改变。请确认合并请求仍打开，来源分支和目标分支都在当前仓库。
 
-在第 3 步打开的合并请求中发一条普通评论。本例的参考版本和实现目标可以自动识别，无需填写任务编号或提交号。
+在第 3 步打开的合并请求中发一条普通评论。工单已经写明任务，无需在评测或复评时重复填写编号。
 
 ```text
 @Program-Verification-Evaluation-Agent 帮我评测当前合并请求。
 ```
 
-**被测版本是发出评论时来源分支的最新提交。** 评测 Agent 结合工单和合并请求确认实现目标，再用目标分支的提交号匹配官方版本。若导入时产生了新的提交号，则核对文件路径和内容。识别出 FIGlet 后，它会将来源分支本次提交的 `solution/` 打包为 `submission.tar.gz`，在隔离环境中构建并运行官方用例。
+**被测版本是发出评论时来源分支的最新提交。** 评测 Agent 读取合并请求关联的工单，从任务目录中匹配 FIGlet，将本次提交的 `solution/` 打包为 `submission.tar.gz`，在隔离环境中构建并运行官方用例。
+
+编程 Agent 的回归测试可随源码提交。构建完成后，评测环境会在解包官方用例前移开候选 `tests/`、`test/` 目录中的 pytest 测试模块，避免混入官方成绩。
 
 **先核对回帖里的被测提交，再看成绩。** 如果期间推送了新提交，原成绩只适用于旧提交。收到提交不一致的提示时，请在同一合并请求下重新发起评测。
 
@@ -98,17 +99,17 @@ https://github.com/mengning/Program-Verification-Evaluation-Agent.git
 | 官方评测全部通过 | 转到第 6 步，确认最终成绩。 |
 | 官方评测未通过 | 查看失败分类、诊断和附件。需要根据结果让 Agent 返修时，[转到第 5 步](#5-根据评测结果返修和复评)。 |
 | 评测未完成 | 本轮不计分。源码构建出错时转到第 5 步。镜像下载、限流等环境问题解决后，可以重测同一提交。 |
-| 项目检查结果 | 这是项目自身测试的结果。请核对第 1 步的参考版本、目录结构和原始文件，以及工单是否明确要求实现兼容程序。 |
+| 项目检查结果 | 这是项目自身测试的结果。请确认合并请求只关联一张需求工单，工单开头已明确写出 ProgramBench 任务。 |
 
 ### 5. 根据评测结果返修和复评
 
 在 **原合并请求** 下请求编程 Agent 返修。若它无法读取附件，在同一条评论中补充被测提交、失败输入、预期行为和实际结果。
 
 ```text
-@DeepSeek-Harness 请根据最新评测报告和附件，核对原工单要求和参考程序的实际行为，修复剩余问题，运行回归测试并更新这个合并请求。
+@DeepSeek-Harness 请根据最新评测报告和附件，核对原工单要求和实际输出，修复剩余问题，运行回归测试并更新这个合并请求。
 ```
 
-本例中的 DeepSeek Harness 可以读取当前提交对应的评测评论和附件。`failure-analysis.zip` 包含失败详情和可用的 JUnit 测试记录。诊断建议需要结合工单和参考程序的行为验证。
+本例中的 DeepSeek Harness 可以读取当前提交对应的评测评论和附件。`failure-analysis.zip` 包含失败详情和可用的 JUnit 测试记录。诊断建议需要结合工单和失败用例复现验证。
 
 等编程 Agent 回帖，确认 **原合并请求中出现了新提交**，再发下面的复评评论。
 
@@ -120,7 +121,7 @@ https://github.com/mengning/Program-Verification-Evaluation-Agent.git
 
 ### 6. 确认最终成绩
 
-下面是 FIGlet 在同一合并请求中的三轮实测。三轮使用 ProgramBench `1.2.5` 和同一份[官方测试快照](https://huggingface.co/datasets/programbench/ProgramBench-Tests/tree/5954a1957b5e0d770ec2c5523506abd212806315)。不同实现的返修次数和成绩可能不同。
+以下是此前允许联网和复用参考源码时，FIGlet 在同一合并请求中的三轮成绩。独立实现时请以当前合并请求的实际回帖为准。三轮使用 ProgramBench `1.2.5` 和同一份[官方测试快照](https://huggingface.co/datasets/programbench/ProgramBench-Tests/tree/5954a1957b5e0d770ec2c5523506abd212806315)。不同实现的返修次数和成绩可能不同。
 
 | 轮次 | 被测提交 | 通过数 | 剩余失败 | 本轮变化 |
 | --- | --- | --- | --- | --- |
@@ -144,8 +145,10 @@ https://github.com/mengning/Program-Verification-Evaluation-Agent.git
 
 ### 选择 ProgramBench 任务
 
-- 优先采用任务清单、显式任务 ID 和已有交付元数据。没有预设任务时，结合 PR 和唯一关联工单识别行为兼容或重新实现的目标。按 PR 基线的完整上游提交或源码指纹核对已收录的 ProgramBench 版本。仅仓库名或分支名相似不足以确定版本。
-- `manifests/source-trees.json` 覆盖 ProgramBench 1.2.5 的全部 200 个任务。按指定上游提交建仓，或完整保留该版本的源码重新提交，均可自动识别，无需在任务仓库添加配置或在评论中填写任务编号。指纹忽略归档外层目录、时间和文件顺序，保留相对路径、内容及链接目标。没有匹配的普通仓库仍运行项目验收。明确请求官方评分却无法确认版本时，请提供任务 ID。
+- 推荐在关联工单正文开头写 `ProgramBench 任务：FIGlet` 或 `ProgramBench 任务 ID 为 tomnomnom__gron.88a6234`。在 PR 描述中使用 `处理 #7` 等写法关联唯一工单，换成实际编号。也可在 PR 描述或当前评测请求中指定任务。无需在多次评测间维护清单。
+- 任务选择由程序按固定目录匹配。仅仓库名、分支名或正文中偶然提到的程序名不足以确定任务。例如 `bat` 同时对应两个项目，需要完整任务 ID。明确请求官方评测但无法确定任务时，Agent 会请用户补充信息。出现冲突时先统一任务信息再评测。
+- 保留原有任务清单、候选交付元数据和源码识别方式。无清单时也会按 PR 基线的上游提交或源码指纹核对版本。只凭工单确定任务时，结果记录关联工单和识别来源，不会声称仓库已包含官方源码。
+
 - 对单文件交付，排除测试和文档后要求 PR 只变更一个同名程序，位置可为根目录、`bin/` 或 `scripts/`。带 Python 3、sh、bash 或 Node 解释器声明的脚本会和许可文件一起打包，由自动生成的 `compile.sh` 交付。解释器须在官方镜像中可用。
 - 对单独交付的 Linux x86-64 ELF 可执行文件，在 PR 评论 `@Program-Verification-Evaluation-Agent 帮我评测` 即可直接运行官方用例。文件须有执行权限，大小不超过 32 MiB，运行依赖须在任务镜像内可用。评测 Agent 只把核验过的程序放进隔离环境，沿用固定快照、官方排除规则和分支测试，逐次核对程序摘要。评论和附件会注明 **ELF 直接评测，未验证源码构建**。这项结果只说明程序行为，不能作为可重建的 ProgramBench 源码提交。`/pack` 仍要求源码。
 - 明确的候选源码目录或变更的根目录 `compile.sh` 优先。源码包仍拒绝预编译 ELF。两种交付方式分别记录成绩，切换方式时不自动计算修复数量。
@@ -178,7 +181,7 @@ https://github.com/mengning/Program-Verification-Evaluation-Agent.git
 - **全部通过。** 核对被测提交、任务、快照和用例总数。全部通过时不上传失败附件。
 - **部分或全部用例失败。** 查看评论中的分类和可用的诊断建议。下载 `failure-analysis.zip` 核对逐条分析和可取得的原始 JUnit。若同一合并请求有可比较的上一份完整成绩，回帖还会按用例列出已修复和新增的失败。
 - **评测未完成。** 本轮不计分。构建失败或测试中断时可能没有 JUnit，已有日志保存在附件的 `logs/` 下。按编译错误修复源码，或在环境恢复后对同一提交重试。
-- **只看到项目检查。** 核对工单有没有说明兼容实现目标，目标分支是否保留了对应版本的完整参考源码。明确要求官方成绩时，请附任务 ID。
+- **只看到项目检查。** 核对工单关联和任务声明。明确要求官方成绩时，请附任务 ID。
 
 结构化反馈使用 `evaluate-feedback/v1`，绑定当前讨论、任务、候选提交、快照和附件摘要。
 
@@ -206,7 +209,7 @@ ProgramBench 完成计分且有未通过用例时，控制端用仓库已有的�
 
 在开放的同仓 PR 中评论 `@Program-Verification-Evaluation-Agent 帮我评测`、`@Program-Verification-Evaluation-Agent 对 PR 进行评测` 或 `@Program-Verification-Evaluation-Agent /evaluate`。支持中文间隔符。明确的命令按原语法处理，其他自然语言可由 DevStar 配置的模型分类。模型只能选择有限的操作，不能指定提交、修改分支或直接下发 shell 命令。无法判断意图时给出重试示例。
 
-1. 校验触发时的 PR 头提交。优先执行已指定或按参考源码和交付目标唯一确认的 ProgramBench 任务，其次复测同一讨论里已收录的套件。普通 PR 没有这两种配置时自动进入项目检查。若明确请求官方评测却无法确定任务，停止并提示补充任务 ID。
+1. 校验触发时的 PR 头提交。优先执行已指定或通过工单、PR 或参考源码唯一确认的 ProgramBench 任务，其次复测同一讨论里已收录的套件。普通 PR 没有这两种配置时自动进入项目检查。若明确请求官方评测却无法确定任务，停止并提示补充任务 ID。
 2. 根据 PR 描述里的单个工单引用（例如 `Fixes #12`、`处理 #12`）或交付分支读取同仓工单，核对变更列表。在独立的断网工作区运行仓库里的测试。可按约定发现 Python unittest、pytest、Go、Rust、npm 和 Make 的测试入口。实际支持取决于镜像中的工具与依赖。Docker 默认使用 Python 3.12，可用 `VE_REPO_IMAGE` 选择预装依赖和 Python 3.12 的可信镜像。无 Docker 的兼容 Kubernetes Pod 通过 UML 运行，内置 Python 3.12 标准库。准备 UML 组件仍需联网。
 3. 当改动包含 Python 脚本且可关联工单时，模型可提出最多三条独立 CLI 检查。输入为工单要求、PR 描述、变更文件名和可选脚本路径。控制器校验脚本与参数，逐条核对执行所得的退出码和输出片段。未配置模型或无法形成可执行断言时，报告明确说明覆盖限制。
 4. 回帖绑定实际提交，列出检查命令、退出码和结果。仅代表已列出的检查，不等同于工单所有要求通过。无测试入口、环境异常或执行中断时说明阶段和处理建议，不给出官方成绩。若平台拒绝回帖，需在实例任务记录中检查交付错误。

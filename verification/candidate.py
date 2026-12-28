@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 import re
 import tarfile
 
-from . import delivery, elf
+from . import delivery, elf, task_reference
 from .catalog import ROOT, lookup
 from .source import MAX_CHECKOUT_COMPRESSED, MAX_CHECKOUT_FILES, MAX_CHECKOUT_SOURCE, safe_path
 
@@ -76,29 +76,32 @@ def candidate_paths(changes):
 
 
 def select(repo, plan, info, request, *, llm=None):
-    """Only score a replacement with a verified reference and an unambiguous entry point."""
+    """Reconcile the task declaration and any verified import before choosing the entry point."""
     issue = info['issue'] or {}
-    goal = '\n'.join([info['title'], issue.get('title', ''), issue.get('body', ''), info['pr']])
-    official = re.search(r'ProgramBench|官方(?:评测|测试|用例)', request, re.I)
+    fields = task_reference.context(issue, info['title'], info['pr'], request)
+    goal = '\n'.join(text for _, text in fields)
+    official = task_reference.OFFICIAL.search(request)
     wants_compat = COMPAT.search(goal)
     requested = plan['task']
-    if not (requested or official or wants_compat or plan['source_dir']):
+    if not (requested or official or wants_compat or plan['source_dir']
+            or task_reference.INSTANCE.search(goal) or re.search('ProgramBench', goal, re.I)):
         return
     base = plan['pr_base']
     originals = set()
     matched = identify(repo, base, original_hashes=originals)
-    if not matched:
-        if not requested and re.search(r'ProgramBench', goal, re.I):
-            raise ValueError('无法核实 ProgramBench 上游版本，请在当前 PR 用 /evaluate <任务 ID> 指定。')
-        if not requested or not wants_compat:
-            return
-    elif requested and requested != matched:
+    if matched and requested and requested != matched:
         raise ValueError('任务 ID 与 PR 基线源码的上游版本不一致。')
-    task = requested or matched
-    if matched:
-        refs = set(re.findall(r'[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+\.[0-9a-f]{7,40}\b', goal))
-        if refs and refs != {matched}:
-            raise ValueError('工单或 PR 指定的任务与参考源码匹配结果不一致。')
+    task, sources = task_reference.resolve(fields, TREES, requested=requested, matched=matched)
+    if not task:
+        if official or re.search('ProgramBench', goal, re.I):
+            raise ValueError('无法确定 ProgramBench 任务，请在关联工单写明任务编号，或在本 PR 用 /evaluate <任务 ID> 指定。')
+        return
+    if not matched and not wants_compat and (not sources or (requested and sources == ['request'])):
+        # Preserve existing /evaluate <id> deliveries, including prebuilt source archives.
+        return
+    if sources:
+        lookup(task)
+        plan['task_sources'] = sources
     changes = set(candidate_paths(info['changes']))
     directory = plan['source_dir']
     default_build = 'compile.sh' in changes

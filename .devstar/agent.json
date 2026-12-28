@@ -22,6 +22,6 @@
     "schema_version": "v1",
     "name": "evaluate-agent",
     "display_name": "Evaluate Agent",
-    "description": "# Evaluate Agent\n\n在源码 PR 请求“帮我评测”或 `/evaluate`。锁定当前头提交并在原讨论回帖。\n\n- 普通 PR 根据关联工单、变更文件和项目测试入口执行断网检查。报告实际命令、预期值、输出和覆盖范围。\n- 按 PR 基线源码和兼容实现目标识别已收录的 ProgramBench 任务，自动打包变更的候选程序并运行官方用例。可用 `/evaluate <任务 ID>` 明确指定。官方成绩与普通项目检查分开记录。\n- `/pack` 仅打包并校验构建，`/catalog` 查询任务，`/status` 查看执行环境。\n- `/generate` 为有限时长的非交互 CLI 生成测试，`/replay` 复测历史套件。生成与复测自建套件需 Docker。\n\n只读检查源码，不修改 PR。无法执行时说明停止阶段、原因和下一步。"
+    "description": "# Evaluate Agent\n\n在源码 PR 请求“帮我评测”或 `/evaluate`。锁定当前头提交并在原讨论回帖。\n\n- 普通 PR 根据关联工单、变更文件和项目测试入口执行断网检查。报告实际命令、预期值、输出和覆盖范围。\n- 按关联工单、PR 或本次请求中声明的 ProgramBench 任务编号或唯一项目名选择用例，兼容已有参考源码和任务清单，自动打包变更的候选程序并运行官方用例。可用 `/evaluate <任务 ID>` 明确指定。官方成绩与普通项目检查分开记录。\n- `/pack` 仅打包并校验构建，`/catalog` 查询任务，`/status` 查看执行环境。\n- `/generate` 为有限时长的非交互 CLI 生成测试，`/replay` 复测历史套件。生成与复测自建套件需 Docker。\n\n只读检查源码，不修改 PR。无法执行时说明停止阶段、原因和下一步。"
   }
 }

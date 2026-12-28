@@ -21,6 +21,21 @@ Include important observed filenames and expected and actual values when specifi
 Prefer checking the real repository when the issue requests it. Return an empty list if not applicable."""
 
 
+def linked_issue(repo, pr):
+    head = pr.get('head') or {}
+    body = pr.get('body') or ''
+    refs = set(ISSUE.findall(body[:6000]))
+    if not refs:
+        branch = re.fullmatch(r'(?:dsh|solver/dsh)[/-]issue-([1-9]\d{0,8})-event-\d+', head.get('ref', ''))
+        if branch:
+            refs.add(branch[1])
+    if len(refs) == 1:
+        n = int(next(iter(refs)))
+        item = repo.api(f'/issues/{n}', optional=True)
+        if item and not item.get('pull_request') and item.get('number') == n:
+            return dict(number=n, title=item.get('title', '')[:200], body=(item.get('body') or '')[:5000])
+
+
 def context(repo, plan):
     number = plan['pull_request']
     pr = repo.api(f'/pulls/{number}')
@@ -30,17 +45,7 @@ def context(repo, plan):
             or (plan.get('pr_base') and (pr.get('base') or {}).get('sha') != plan['pr_base'])):
         raise ValueError('PR 已关闭或头提交已变化，请针对当前版本重新评测。')
     body = pr.get('body') or ''
-    refs = set(ISSUE.findall(body[:6000]))
-    if not refs:
-        branch = re.fullmatch(r'(?:dsh|solver/dsh)[/-]issue-([1-9]\d{0,8})-event-\d+', head.get('ref', ''))
-        if branch:
-            refs.add(branch[1])
-    issue = None
-    if len(refs) == 1:
-        n = int(next(iter(refs)))
-        item = repo.api(f'/issues/{n}', optional=True)
-        if item and not item.get('pull_request') and item.get('number') == n:
-            issue = dict(number=n, title=item.get('title', '')[:200], body=(item.get('body') or '')[:5000])
+    issue = linked_issue(repo, pr)
     changed = []
     for page in range(1, 7):
         rows = repo.api(f'/pulls/{number}/files?limit=50&page={page}')

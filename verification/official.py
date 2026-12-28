@@ -18,6 +18,34 @@ from .official_dns import PINGU_DNS_BRANCH, PINGU_RESOLVER, attach_pingu_resolve
 PACKAGE_INDEXES = ('https://pypi.tuna.tsinghua.edu.cn/simple', 'https://mirrors.cloud.tencent.com/pypi/simple',
                    'https://pypi.org/simple')
 
+# ProgramBench overlays each official test archive onto a copy of the compiled
+# workspace. Only the candidate is present here. Never exclude names at pytest
+# time: an official branch can legitimately supply a file at the very same path.
+ISOLATE_CANDIDATE_TESTS = """if [ -d tests ] || [ -d test ]; then
+python3 -I -S - <<'PY'
+from pathlib import Path
+import shutil, tempfile
+
+destination = None
+count = 0
+for root in (Path('tests'), Path('test')):
+    if root.is_symlink() or not root.is_dir():
+        continue
+    for path in root.rglob('*.py'):
+        if not (path.name == 'conftest.py' or path.name.startswith('test_') or path.name.endswith('_test.py')):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        if destination is None:
+            destination = Path(tempfile.mkdtemp(prefix='ve-candidate-tests-'))
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(path, target)
+        count += 1
+print('Isolated candidate test modules:', count)
+PY
+fi"""
+
 # The controller and the isolated build use different DNS and egress paths.
 # Probe only public dependencies, before mounting any submission or test data.
 INDEX_CHECK = """
@@ -191,6 +219,12 @@ def evaluate(task, submission, data_dir, out, *, network='none', cpus=2, referen
                                      accept_failure=accept_failure, timeout=timeout)
 
         def _compile_executable(self, env, log_buf):
+            self._build_candidate(env, log_buf)
+            if not binary:
+                self._run_step(ISOLATE_CANDIDATE_TESTS, env=env, log_buf=log_buf,
+                               step_name='isolate_candidate_tests', timeout=30)
+
+        def _build_candidate(self, env, log_buf):
             if not egress:
                 return super()._compile_executable(env, log_buf)
             self._run_step(PACKAGE_PROBE, env=env, log_buf=log_buf, step_name='build_egress_probe', timeout=30)
